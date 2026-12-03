@@ -52,7 +52,7 @@ EDGE_R = 5.0                # 前後の面の縁の丸め
 RELIEF_STL = HERE / "assets" / "relief_cutout_22x28mm.stl"
 FACE_SX = 2.9                   # 横の拡大率
 FACE_SZ_UP, FACE_SZ_DN = 2.1, 2.8   # 縦の拡大率（口より上 / 下）。口の中心を継ぎ目に合わせたまま、あごを前面いっぱいに伸ばす
-FACE_SY = 1.2                   # 高さ（前への盛り上がり）の倍率。元のレリーフ（ドーム3〜5mm＋歯・目 最大6.95mm）の高さに掛ける
+FACE_SY = 2.4                   # 高さ（前への盛り上がり）の倍率。元のレリーフ（ドーム3〜5mm＋歯・目 最大6.95mm）の高さに掛ける
 FACE_HREF = 2.0                 # 元の高さ(mm)のうち、ここを前面の平らな面とする（これより高い所が前に出る）
 EXT_FADE = 8.0                  # レリーフの外側へ延ばすとき、元の輪郭から何mmで平らに戻すか（レリーフ上の mm）
 V_MOUTH, U_FACE = 9.0, 11.4     # レリーフ内の口の中心（下端・左端からの mm）。口を継ぎ目に合わせる
@@ -68,7 +68,7 @@ COL = dict(body=(236, 222, 178))
 def axis(lo, hi):
     return np.arange(lo, hi + RES / 2, RES, dtype=np.float32)
 
-xs, ys, zs = axis(-42, 42), axis(-27, 21), axis(-34, 52)
+xs, ys, zs = axis(-42, 42), axis(-34, 21), axis(-34, 52)
 SHAPE = (len(xs), len(ys), len(zs))
 X, Y, Z = xs[:, None, None], ys[None, :, None], zs[None, None, :]
 print(f"grid {SHAPE}  ({np.prod(SHAPE)/1e6:.1f}M voxels, res {RES} mm)")
@@ -146,7 +146,7 @@ outer = np.sqrt(np.maximum(w1, 0) ** 2 + np.maximum(w2, 0) ** 2) + np.minimum(np
 del d2, w1, w2
 
 # 前面にレリーフの高さをそのまま写す。口の中心 = (x=0, z=SEAM)。凸（ドーム・目・歯）は前へ出る
-sl, x, y, z = sub((-OUT_X, OUT_X), (-OUT_Y - 12, -OUT_Y + 6), (-OUT_Z, OUT_Z))
+sl, x, y, z = sub((-OUT_X, OUT_X), (-OUT_Y - 18, -OUT_Y + 6), (-OUT_Z, OUT_Z))
 xx, zz = x[:, 0, 0][:, None], z[0, 0, :][None, :]
 vv = V_MOUTH + np.where(zz >= SEAM, (zz - SEAM) / FACE_SZ_UP, (zz - SEAM) / FACE_SZ_DN)
 hh = samp(HEIGHT, U_FACE + xx / FACE_SX + 0 * zz, vv + 0 * xx, pad=_P)
@@ -186,7 +186,7 @@ del t
 
 sl, x, y, z = sub((-12, 12), (-8, 8), (-34, -18))
 shell[sl] = np.maximum(shell[sl], -sd_roundbox(x, y, z, (0, 0, -26), (USBC_HALF[0], USBC_HALF[1], 6.0), 3.0))
-sl, x, y, z = sub((-4, 4), (-22, -6), (LED_Z - 4, LED_Z + 4))
+sl, x, y, z = sub((-4, 4), (-32, -6), (LED_Z - 4, LED_Z + 4))
 shell[sl] = np.maximum(shell[sl], -(np.sqrt(x ** 2 + (z - LED_Z) ** 2) - 1.6) + 0 * y)
 sl, x, y, z = sub((-6, 6), (6, 20), (BTN_Z - 6, BTN_Z + 6))
 shell[sl] = np.maximum(shell[sl], -(np.sqrt(x ** 2 + (z - BTN_Z) ** 2) - 4.2) + 0 * y)
