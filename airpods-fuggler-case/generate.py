@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
+from scipy import ndimage
 from skimage import measure
 
 RES = float(sys.argv[1]) if len(sys.argv) > 1 else 0.3
@@ -40,10 +41,16 @@ BTN_Z = -6.0             # 背面ボタンの高さ（推定）
 MOUTH_A, MOUTH_B = 18.5, 7.2     # 半幅 x / 半高 z
 MOUTH_DEPTH = 1.5                # 表面からのへこみ量（残る壁 = WALL-1.5 = 1.5mm）
 
+# 下あご前面のレリーフ（Photo Relief Maker で作った Fuggler の切り抜き 21.75x28.35x6.95mm）
+RELIEF_STL = Path(__file__).parent / "assets" / "relief_cutout_22x28mm.stl"
+RELIEF_SCALE = 0.55          # 平面方向の縮尺（下あご前面の空きが約16mm。LED窓に当たらない上限）
+RELIEF_ZSCALE = 0.55         # 盛り上がり方向の縮尺（元6.95mm → 約3.8mm）
+RELIEF_CENTER = (0.0, -14.6) # バッジ中心 (x, z)。LED窓(z=-4.5)の下、充電口の上
+
 # 色（GLB プレビュー用 / 参考画像に合わせたクリーム＋赤い口）
 COL = dict(body=(236, 222, 178), hair=(214, 190, 142), mouth=(200, 72, 82),
            teeth=(246, 240, 218), eyes=(255, 255, 255), pupils=(24, 20, 20),
-           ring=(140, 88, 52))
+           ring=(140, 88, 52), badge=(236, 222, 178))
 
 # ---------------------------------------------------------------- グリッド
 def axis(lo, hi):
@@ -230,10 +237,47 @@ sl, x, y, z = sub((-9, 9), (8, 20), (BTN_Z - 9, BTN_Z + 9))
 rho = np.sqrt(x ** 2 + (z - BTN_Z) ** 2)
 put(RING, sl, np.sqrt((rho - 6.0) ** 2 + (y - (BACK_Y - 0.2)) ** 2) - 1.3)
 
+
+# ---------------------------------------------------------------- 下あご前面のレリーフバッジ
+RELIEF = new_field()
+BACKING = new_field()
+BASE_Y = FRONT_Y + 0.3     # レリーフ裏面(w=0)の面。ここから手前(-y)へ盛り上がる
+
+
+def build_relief():
+    from scipy.ndimage import map_coordinates
+    m = trimesh.load(RELIEF_STL)
+    pitch, pad = 0.15, 12
+    vg = m.voxelized(pitch).fill()
+    occ = np.pad(vg.matrix, pad)
+    sdf = (ndimage.distance_transform_edt(~occ) - ndimage.distance_transform_edt(occ)) * pitch
+    fp = occ.any(axis=2)
+    sdf2 = (ndimage.distance_transform_edt(~fp) - ndimage.distance_transform_edt(fp)) * pitch
+    origin = vg.transform[:3, 3] - pad * pitch           # インデックス(0,0,0)の位置
+    uc, vc = m.bounds[:, 0].mean(), m.bounds[:, 1].mean()
+    hw, hh = m.extents[0] * RELIEF_SCALE / 2, m.extents[1] * RELIEF_SCALE / 2
+    cx, cz = RELIEF_CENTER
+    sl, x, y, z = sub((cx - hw - 3, cx + hw + 3), (-20, -10), (cz - hh - 3, cz + hh + 3))
+    x, y, z = np.broadcast_arrays(x, y, z)
+    u = (x - cx) / RELIEF_SCALE + uc
+    v = (z - cz) / RELIEF_SCALE + vc
+    w = (BASE_Y - y) / RELIEF_ZSCALE
+    idx = lambda val, o: (val - o) / pitch
+    d3 = map_coordinates(sdf, [idx(u, origin[0]), idx(v, origin[1]), idx(w, origin[2])], order=1, mode="nearest")
+    d2 = map_coordinates(sdf2, [idx(u, origin[0]), idx(v, origin[1])], order=1, mode="nearest")
+    put(RELIEF, sl, (d3 * min(RELIEF_SCALE, RELIEF_ZSCALE)).astype(np.float32))
+    # 裏打ち: バッジの輪郭を壁の中まで押し出して、曲面でも浮かないようにする
+    back = np.maximum(d2 * RELIEF_SCALE, np.maximum((BASE_Y - 0.15) - y, y - (-11.4)))
+    put(BACKING, sl, back.astype(np.float32))
+    print(f"  relief badge: {m.extents[0]*RELIEF_SCALE:.1f} x {m.extents[1]*RELIEF_SCALE:.1f} mm, raised {m.extents[2]*RELIEF_ZSCALE:.1f} mm")
+
+
+build_relief()
+
 # ---------------------------------------------------------------- 合成してメッシュ化
 BLEND = 0.9
 up_feats = np.minimum.reduce([T_up, E_white, E_pupil, HAIR, RIDGE_UP])
-lo_feats = np.minimum.reduce([T_lo, RING, RIDGE_LO])
+lo_feats = np.minimum.reduce([T_lo, RING, RIDGE_LO, RELIEF, BACKING])
 fused = np.minimum(smin(S_up, up_feats, BLEND), smin(S_lo, lo_feats, BLEND))
 # 目などがケースの空洞に食い込まないよう、最後に空洞でくり抜く
 fused = np.maximum(fused, -cavity)
@@ -272,7 +316,8 @@ lower.export(OUT / "fuggler_case_lower_body.stl")
 
 # 色分けパーツ（多色プリント / Blender 用）
 parts = {
-    "body_upper": (np.minimum(S_up, RIDGE_UP), "body"), "body_lower": (np.minimum(S_lo, RIDGE_LO), "body"),
+    "body_upper": (np.minimum(S_up, RIDGE_UP), "body"), "body_lower": (np.minimum.reduce([S_lo, RIDGE_LO, BACKING]), "body"),
+    "relief_badge": (np.maximum(RELIEF, -cavity), "badge"),
     "hair": (HAIR, "hair"), "mouth_inlay": (MOUTH, "mouth"),
     "teeth": (np.minimum(T_up, T_lo), "teeth"), "eyes": (E_white, "eyes"),
     "pupils": (E_pupil, "pupils"), "button_ring": (RING, "ring"),
