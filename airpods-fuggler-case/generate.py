@@ -10,11 +10,14 @@ assets/relief_cutout_22x28mm.stl（Photo Relief Maker の Fuggler 切り抜き�
 正面から見て、カバー全体が一匹のファグラーに見えることを目指す。
 
 ケース実寸（Apple 公式）: 47.2(高) x 62.2(幅) x 21.8(奥行) mm。上あご(フタ側)/下あご(本体側)の2パーツ。
+内側の空洞・継ぎ目・穴の位置は、実在する AirPods Pro 3 ケースカバーの 3MF（assets/case_profile.json に断面だけ抽出）の
+実測値を使う。推定値は使わない（scripts/extract_case_profile.py）。
 座標: x=左右 / y=奥行(手前=顔=-y, 背中=+y) / z=上下。原点=ケースの中心。
 手法: 符号付き距離場(SDF) + marching cubes。
 
 使い方:  python3 generate.py [解像度mm=0.25]      # 細部を出すなら 0.2（遅い・ファイル大）
 """
+import json
 import sys
 from pathlib import Path
 
@@ -23,6 +26,7 @@ import trimesh
 from scipy import ndimage
 from scipy.ndimage import map_coordinates
 from skimage import measure
+from skimage.draw import polygon as draw_polygon
 
 RES = float(sys.argv[1]) if len(sys.argv) > 1 else 0.25
 HERE = Path(__file__).parent
@@ -30,21 +34,27 @@ OUT = HERE / "out"
 OUT.mkdir(exist_ok=True)
 
 # ---------------------------------------------------------------- ケースと隙間
-CASE_W, CASE_H, CASE_D = 62.2, 47.2, 21.8   # 公式寸法
-HX, HY, HZ = CASE_W / 2, CASE_D / 2, CASE_H / 2
-CASE_R = 9.0      # ケースの角丸（推定。要調整）
-CLEAR = 0.25      # ケースとの隙間。きつければ 0.35、ゆるければ 0.15
-SEAM = 8.0        # フタの継ぎ目の高さ z（推定。要調整）
-GAP = 0.6         # 継ぎ目の隙間の半分（手前側）
-HINGE_OPEN = 5.0  # 背中側でフタが回れるように広げる量
-USBC_HALF = (9.0, 5.0)   # 下面の充電口の穴 (x半幅, y半幅)
-LED_Z = SEAM - 11.0      # LED の窓の高さ（推定。口の下）
-BTN_Z = -6.0             # 背面ボタンの穴の高さ（推定）
+CASE_W, CASE_H, CASE_D = 62.2, 47.2, 21.8   # 公式寸法（参考。空洞そのものは下の実測断面を使う）
+EXTRA = 0.10      # 実測した空洞にさらに足す隙間（全周）。きつければ 0.2、ゆるければ 0.0
+HZ = CASE_H / 2 + EXTRA   # 空洞の天井（上下の閉じた端の内側）の z。USB-C 端が -HZ、フタの天面側が +HZ
+GAP = 0.6         # 継ぎ目の隙間の半分（前面側。上下を別パーツに分けるぶん）
+
+# 実測（3MF の下側ボディ。端の内側の天井からの距離 d で測った値を、USB-C 端が -HZ になるよう z に直す）
+SEAM = 8.3        # フタの継ぎ目 z。3MF のフタ内寸 16.18 mm と本体内寸 32.87 mm は合計が 49.05 mm で、公式の高さ 47.2 mm より
+                  # 1.65 mm 余る。余りを両端に半分ずつ（約 0.8 mm）と見て、フタ側から 15.38 mm の所を継ぎ目にした
+LED_Z = -HZ + 26.75          # LED の穴の高さ（前面の壁を貫く直径約 3.0 mm の丸穴）
+LED_R = 1.6
+USBC = (6.7, 3.7)            # 下面の充電口 (x 半幅, y 半幅)。3MF: 13.1x7.1（内側）〜13.7x7.6（外側）の長丸
+SLOT = (13.6, 3.65, 1.4)     # 下面のストラップ用の長穴 (x 中心, x 半幅, y 半幅)。3MF: 7.3 x 2.8
+SPK = (-11.3, 1.4)           # 下面の小さな丸穴 (x 中心, 半径)。3MF: 直径 2.5〜3.1
+WIN_Z, WIN_HALF = -HZ + 24.0, (2.4, 4.65)   # 側面の窓 (z 中心, (y 半幅, z 半幅))。3MF: 幅 4.8 x 高さ 9.3。側面 x=+33 側
+NOTCH_X, NOTCH_Y = 28.8, 5.5          # 背面ヒンジの切り欠き: |x| < 28.8 かつ y > 5.5
+NOTCH_Z = (SEAM - 2.6, SEAM + 4.6)    # 3MF: 本体の背面の壁は継ぎ目の 2.6 mm 下まで、フタは 4.6 mm 上から。計 7.2 mm 開く
 
 # ---------------------------------------------------------------- 頭（カバー外形）
 OUT_X = 38.6                # 外形の半幅（左右）。角を大きく丸めるぶん大きめ
 OUT_Z = 31.6                # 外形の半高（上下）
-OUT_Y = HY + CLEAR + 3.0    # 外形の半奥行
+OUT_Y = 14.15               # 外形の半奥行（空洞の半奥行 11.04 + 壁 3.1）
 HEAD_R = 24.0               # 正面から見た角の丸め（大きいほど丸い頭）
 EDGE_R = 5.0                # 前後の面の縁の丸め
 
@@ -171,8 +181,52 @@ outer[sl] = smin(outer[sl], hair, 2.0)
 print(f"hair: {2*hair_w:.1f} wide, top z = {z0 + hair_h:.1f}")
 del hair, hd, a1, a2
 
-# ---------------------------------------------------------------- 殻・継ぎ目・穴
-cavity = sd_roundbox(X, Y, Z, (0, 0, 0), (HX + CLEAR, HY + CLEAR, HZ + CLEAR), CASE_R + CLEAR)
+# ---------------------------------------------------------------- 空洞（実測断面から作る）
+PROFILE = json.load(open(HERE / "assets" / "case_profile.json"))
+PX = 0.1
+FX = np.arange(-34, 34 + PX / 2, PX)
+FY = np.arange(-13, 13 + PX / 2, PX)
+
+
+def slice_sdf(poly):
+    """断面の輪郭 → 格子 (xs, ys) 上の符号付き距離（内側が負）。細かいラスターで距離変換してから格子へ写す。"""
+    pts = np.array(poly)
+    m = np.zeros((len(FX), len(FY)), bool)
+    rr, cc = draw_polygon((pts[:, 0] - FX[0]) / PX, (pts[:, 1] - FY[0]) / PX, m.shape)
+    m[rr, cc] = True
+    sd = np.where(m, -(ndimage.distance_transform_edt(m) - 0.5), ndimage.distance_transform_edt(~m) - 0.5) * PX
+    gx, gy = np.meshgrid((xs - FX[0]) / PX, (ys - FY[0]) / PX, indexing="ij")
+    return map_coordinates(sd, [gx, gy], order=1, mode="nearest").astype(np.float32)
+
+
+def stack(key):
+    return [s_["d"] for s_ in PROFILE[key]], [slice_sdf(s_["poly"]) for s_ in PROFILE[key]]
+
+
+def at(st, dist):
+    """天井からの距離 dist での断面（スライス間は線形。端より外は端のまま）"""
+    ds, sds = st
+    if dist <= ds[0]:
+        return sds[0]
+    if dist >= ds[-1]:
+        return sds[-1]
+    k = int(np.searchsorted(ds, dist)) - 1
+    t = (dist - ds[k]) / (ds[k + 1] - ds[k])
+    return sds[k] * (1 - t) + sds[k + 1] * t
+
+
+print("cavity from measured profile...")
+ST_B, ST_T = stack("bottom"), stack("top")
+cavity = np.empty(SHAPE, np.float32)
+for k, zk in enumerate(zs):
+    if zk <= 0:                       # 下半分: USB-C 端の実測断面（天井からの距離 d）
+        c2 = at(ST_B, zk + HZ)
+    else:                             # 上半分: フタ側の実測断面。継ぎ目に近い所は本体側の断面になめらかにつなぐ
+        e = HZ - zk
+        w = float(np.clip((e - 11.5) / 2.5, 0, 1)); w = w * w * (3 - 2 * w)
+        c2 = at(ST_T, e) * (1 - w) + at(ST_B, e) * w if w < 1 else at(ST_B, e)
+    cavity[:, :, k] = c2 - EXTRA                                  # 実測の空洞を全周 EXTRA だけ広げる
+cavity = np.maximum(cavity, np.maximum(-HZ - Z, Z - HZ))          # 上下の天井（平ら）
 shell = np.maximum(outer, -cavity)
 
 # 最小肉厚の確認（顔の刻み・毛は除いた外形そのもの。cavity 表面での外形までの距離）
@@ -180,16 +234,36 @@ band = np.abs(cavity) < RES
 print(f"  最小肉厚（概算）: {-outer[band].max():.2f} mm" if band.any() else "")
 del outer, band
 
-t = np.clip(Y / OUT_Y, 0, 1)
-shell = np.maximum(shell, (GAP + HINGE_OPEN * t * t * (3 - 2 * t)) - np.abs(Z - SEAM))   # 継ぎ目（背中側は広く）
-del t
+# 継ぎ目: 全周に薄い隙間（前面＝口を通る）。背面はヒンジのために大きく切り欠く（3MF の実測どおり 7.2 mm）
+shell = np.maximum(shell, GAP - np.abs(Z - SEAM))
+sl, x, y, z = sub((-NOTCH_X - 1, NOTCH_X + 1), (NOTCH_Y - 1, 21), (NOTCH_Z[0] - 1, NOTCH_Z[1] + 1))
+notch = np.maximum(np.maximum(np.abs(x) - NOTCH_X, NOTCH_Y - y), np.maximum(NOTCH_Z[0] - z, z - NOTCH_Z[1]))
+shell[sl] = np.maximum(shell[sl], -notch)
 
-sl, x, y, z = sub((-12, 12), (-8, 8), (-34, -18))
-shell[sl] = np.maximum(shell[sl], -sd_roundbox(x, y, z, (0, 0, -26), (USBC_HALF[0], USBC_HALF[1], 6.0), 3.0))
-sl, x, y, z = sub((-4, 4), (-32, -6), (LED_Z - 4, LED_Z + 4))
-shell[sl] = np.maximum(shell[sl], -(np.sqrt(x ** 2 + (z - LED_Z) ** 2) - 1.6) + 0 * y)
-sl, x, y, z = sub((-6, 6), (6, 20), (BTN_Z - 6, BTN_Z + 6))
-shell[sl] = np.maximum(shell[sl], -(np.sqrt(x ** 2 + (z - BTN_Z) ** 2) - 4.2) + 0 * y)
+
+def sd_capsule2(u, v, cu, hu, hv):
+    """(u,v) 面の長丸。u 方向の半長 hu、v 方向の半幅 hv（hu>=hv）。"""
+    return np.hypot(np.maximum(np.abs(u - cu) - (hu - hv), 0), v) - hv
+
+
+# 下面の穴（USB-C・ストラップ・スピーカー）。天井より内側へ 1mm はみ出して確実に貫通させる
+Z_TOP = -HZ + 1.0
+sl, x, y, z = sub((-20, 20), (-8, 8), (-34, Z_TOP))
+cut = np.minimum(np.minimum(sd_capsule2(x, y, 0, USBC[0], USBC[1]),
+                            sd_capsule2(x, y, SLOT[0], SLOT[1], SLOT[2])),
+                 sd_capsule2(x, y, SPK[0], SPK[1], SPK[1]))
+shell[sl] = np.maximum(shell[sl], -np.maximum(cut + 0 * z, z - Z_TOP))
+# 前面の LED の穴（外へ向かってゆるく広げる。顔の盛り上がりで穴が長くなるため）
+sl, x, y, z = sub((-8, 8), (-34, -8), (LED_Z - 8, LED_Z + 8))
+shell[sl] = np.maximum(shell[sl], -(np.hypot(x, z - LED_Z) - (LED_R + np.maximum(-y - 11.2, 0) * 0.12)))
+# 側面（x=+）のボタンの窓。外へ向かってゆるく広げる
+sl, x, y, z = sub((24, 42), (-8, 8), (WIN_Z - 9, WIN_Z + 9))
+fl = np.maximum(x - 31.5, 0) * 0.12
+hw, hh = WIN_HALF[0] + fl, WIN_HALF[1] + fl
+rw = np.minimum(hw, hh)
+q1, q2 = np.abs(y) - (hw - rw), np.abs(z - WIN_Z) - (hh - rw)
+win = np.hypot(np.maximum(q1, 0), np.maximum(q2, 0)) + np.minimum(np.maximum(q1, q2), 0) - rw
+shell[sl] = np.maximum(shell[sl], -win)
 
 S_up = np.maximum(shell, SEAM - Z)   # 上あご（フタ側）
 S_lo = np.maximum(shell, Z - SEAM)   # 下あご（本体側）
@@ -220,9 +294,8 @@ scene.export(OUT / "fuggler_case_preview.glb")
 
 # ---------------------------------------------------------------- 検証
 print("verify...")
-case_sdf = sd_roundbox(X, Y, Z, (0, 0, 0), (HX, HY, HZ), CASE_R)
-overlap = int(np.count_nonzero(((S_up < 0) | (S_lo < 0)) & (case_sdf < 0)))
-print(f"  ケース本体とカバーの干渉ボクセル数: {overlap}  (0 なら食い込みなし)")
+overlap = int(np.count_nonzero(((S_up < 0) | (S_lo < 0)) & (cavity < -0.05)))
+print(f"  ケース空洞とカバーの干渉ボクセル数: {overlap}  (0 なら食い込みなし)")
 assert overlap == 0
 if not (upper.is_watertight and lower.is_watertight):
     import trimesh.repair as R
@@ -230,6 +303,33 @@ if not (upper.is_watertight and lower.is_watertight):
         bf = R.broken_faces(m)
         print("  broken faces", n, len(bf), (np.round(m.triangles_center[bf].min(0),1), np.round(m.triangles_center[bf].max(0),1)) if len(bf) else "")
     raise SystemExit("not watertight")
+
+
+def expect(st, dist):
+    ds = [p_["d"] for p_ in PROFILE[st]]
+    dims = [(np.ptp(np.array(p_["poly"])[:, 0]), np.ptp(np.array(p_["poly"])[:, 1])) for p_ in PROFILE[st]]
+    return (np.interp(dist, ds, [d_[0] for d_ in dims]) + 2 * EXTRA, np.interp(dist, ds, [d_[1] for d_ in dims]) + 2 * EXTRA)
+
+
+def cav_dims(mesh, zc):
+    """出来上がったメッシュを zc で切って、空洞（内側の輪郭）の幅・奥行きを測る（実測断面との独立した照合）"""
+    sec = mesh.section(plane_origin=[0, 0, zc], plane_normal=[0, 0, 1])
+    p2, _ = sec.to_2D()
+    pl = max(p2.polygons_full, key=lambda q: q.area)
+    inner = max(pl.interiors, key=lambda r: abs(np.ptp(np.array(r.coords)[:, 0])))
+    c = np.array(inner.coords)
+    return np.ptp(c[:, 0]), np.ptp(c[:, 1])
+
+
+print("  空洞の寸法（出力メッシュを切って測定 / 実測断面からの期待値）  幅 x 奥行き mm")
+for name, mesh, zc, ref in (("下 z=-18", lower, -18.0, expect("bottom", -18.0 + HZ)),
+                            ("下 z=-10", lower, -10.0, expect("bottom", -10.0 + HZ)),
+                            ("下 z= -6", lower, -6.0, expect("bottom", -6.0 + HZ)),
+                            ("上 z=+14", upper, 14.0, expect("top", HZ - 14.0))):
+    w_, d_ = cav_dims(mesh, zc)
+    ok = abs(w_ - ref[0]) < 0.15 and abs(d_ - ref[1]) < 0.15
+    print(f"    {name}: {w_:6.2f} x {d_:5.2f}   期待 {ref[0]:6.2f} x {ref[1]:5.2f}   {'OK' if ok else 'ずれ'}")
+    assert ok
 both = trimesh.util.concatenate([upper, lower])
 print(f"  全体サイズ: {np.round(both.extents, 1)} mm (x,y,z)   上あご {np.round(upper.extents,1)}  下あご {np.round(lower.extents,1)}")
 print("done ->", OUT)
