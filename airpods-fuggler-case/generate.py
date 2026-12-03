@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-AirPods Pro 3 ケースカバー — Fuggler オマージュ
+AirPods Pro 3 ケースカバー — Fuggler オマージュ（参考画像: クリーム色の毛玉＋赤い口にガタガタ歯）
 
 ケース実寸（Apple 公式）: 47.2(高) x 62.2(幅) x 21.8(奥行) mm
 フタが開くので、カバーは「上あご(フタ側)」と「下あご(本体側)」の2パーツ。
-2つの継ぎ目がそのまま Fuggler の口になる。歯はガタガタ、目は大きさも向きもちぐはぐ。
+2つの継ぎ目が口の真ん中を通る。口の中は赤い"へこみ"で、上下にガタガタの歯。
 
 座標: x=左右(幅) / y=奥行(手前=顔=-y, 背中=+y) / z=上下(高さ)。原点=ケースの中心。
 手法: 符号付き距離場(SDF)で形を作って marching cubes でメッシュ化。
@@ -26,25 +26,30 @@ OUT.mkdir(exist_ok=True)
 # ---------------------------------------------------------------- パラメータ
 CASE_W, CASE_H, CASE_D = 62.2, 47.2, 21.8   # 公式寸法
 HX, HY, HZ = CASE_W / 2, CASE_D / 2, CASE_H / 2
-CASE_R = 9.0      # ケースの角丸（実測ではなく推定。要調整）
+CASE_R = 9.0      # ケースの角丸（推定。要調整）
 CLEAR = 0.25      # ケースとの隙間。きつければ 0.35、ゆるければ 0.15
 WALL = 3.0        # カバーの肉厚
 SEAM = 8.0        # フタの継ぎ目の高さ z（推定。要調整）
 GAP = 0.6         # 継ぎ目の隙間の半分（手前側）
 HINGE_OPEN = 5.0  # 背中側でフタが回るために広げる量
 USBC_HALF = (9.0, 5.0)   # 下面の充電口の穴 (x半幅, y半幅)
-LED_Z = SEAM - 9.0       # LED の窓の高さ（推定）
+LED_Z = SEAM - 12.5      # LED の窓の高さ（推定。おへそ位置）
 BTN_Z = -6.0             # 背面ボタンの高さ（推定）
 
-# 色（GLB プレビュー用）
-COL = dict(body=(242, 154, 46), teeth=(246, 238, 214), eyes=(255, 255, 255),
-           pupils=(25, 20, 20), ring=(140, 88, 52))
+# 口（楕円）
+MOUTH_A, MOUTH_B = 18.5, 7.2     # 半幅 x / 半高 z
+MOUTH_DEPTH = 1.5                # 表面からのへこみ量（残る壁 = WALL-1.5 = 1.5mm）
+
+# 色（GLB プレビュー用 / 参考画像に合わせたクリーム＋赤い口）
+COL = dict(body=(236, 222, 178), hair=(214, 190, 142), mouth=(200, 72, 82),
+           teeth=(246, 240, 218), eyes=(255, 255, 255), pupils=(24, 20, 20),
+           ring=(140, 88, 52))
 
 # ---------------------------------------------------------------- グリッド
 def axis(lo, hi):
     return np.arange(lo, hi + RES / 2, RES, dtype=np.float32)
 
-xs, ys, zs = axis(-40, 40), axis(-23, 21), axis(-33, 35)
+xs, ys, zs = axis(-40, 40), axis(-23, 21), axis(-33, 40)
 SHAPE = (len(xs), len(ys), len(zs))
 X, Y, Z = xs[:, None, None], ys[None, :, None], zs[None, None, :]
 print(f"grid {SHAPE}  ({np.prod(SHAPE)/1e6:.1f}M voxels, res {RES} mm)")
@@ -80,25 +85,27 @@ def put(field, sl, val):
     field[sl] = np.minimum(field[sl], val)
 
 
-# ---------------------------------------------------------------- 外形（ぷにっとした塊）
+def ellipse_d(x, z, scale=1.0):
+    """口の楕円までのおおよその符号付き距離（内側が負）。scale で楕円を拡大縮小"""
+    a, b = MOUTH_A * scale, MOUTH_B * scale
+    e = np.sqrt((x / a) ** 2 + ((z - SEAM) / b) ** 2)
+    g = np.sqrt((x / a ** 2) ** 2 + ((z - SEAM) / b ** 2) ** 2) / np.maximum(e, 1e-6)
+    return (e - 1.0) / np.maximum(g, 1e-6)
+
+
+# ---------------------------------------------------------------- 外形（まるっと毛玉）
 OUT_H = (HX + CLEAR + WALL, HY + CLEAR + WALL, HZ + CLEAR + WALL)
-OUT_R = CASE_R + CLEAR + WALL
-FRONT_Y = -OUT_H[1]          # 顔の面
+OUT_R = 13.0                    # 角丸を大きめにして毛玉っぽく
+FRONT_Y = -OUT_H[1]
 BACK_Y = OUT_H[1]
+FLOOR_Y = FRONT_Y + MOUTH_DEPTH  # 口の中の床（平ら）
 
 outer = sd_roundbox(X, Y, Z, (0, 0, 0), OUT_H, OUT_R)
-# ぬいぐるみっぽい緩い凹凸 + 細かい毛足
 lump = 0.45 * np.sin(0.35 * X + 1.3) * np.sin(0.42 * Z + 0.4 * Y + 0.7)
 lump += 0.25 * np.sin(0.23 * Y + 0.5 * X) * np.sin(0.31 * Z + 2.0)
 fur = 0.18 * np.sin(2.1 * X + 0.7 * Z) * np.sin(1.9 * Y + 1.3 * X) * np.sin(2.3 * Z + 0.4 * Y)
 outer = outer + lump + fur
 del lump, fur
-
-# 頭のてっぺんのちょろ毛（上あごに付く）
-for (tx, tz, tr) in [(-9, 27.3, 3.0), (-1.5, 28.0, 3.6), (7, 27.2, 2.7)]:
-    sl, x, y, z = sub((tx - 8, tx + 8), (-8, 8), (tz - 8, tz + 8))
-    ball = np.sqrt((x - tx) ** 2 + (y - 0) ** 2 + ((z - tz) / 1.25) ** 2) - tr
-    outer[sl] = smin(outer[sl], ball, 2.5)
 
 cavity = sd_roundbox(X, Y, Z, (0, 0, 0), (HX + CLEAR, HY + CLEAR, HZ + CLEAR), CASE_R + CLEAR)
 shell = np.maximum(outer, -cavity)
@@ -110,16 +117,18 @@ gap_h = GAP + HINGE_OPEN * t * t * (3 - 2 * t)
 shell = np.maximum(shell, gap_h - np.abs(Z - SEAM))
 del t, gap_h
 
+# ---------------------------------------------------------------- 口のへこみ（赤い口の中）
+sl, x, y, z = sub((-MOUTH_A - 3, MOUTH_A + 3), (-20, -10), (SEAM - MOUTH_B - 3, SEAM + MOUTH_B + 3))
+recess = np.maximum(ellipse_d(x, z), y - FLOOR_Y)
+shell[sl] = np.maximum(shell[sl], -recess)
+
 # ---------------------------------------------------------------- 穴
-# 充電口（下面）
 sl, x, y, z = sub((-12, 12), (-8, 8), (-33, -18))
 hole = sd_roundbox(x, y, z, (0, 0, -26), (USBC_HALF[0], USBC_HALF[1], 6.0), 3.0)
 shell[sl] = np.maximum(shell[sl], -hole)
-# LED の窓（手前）
 sl, x, y, z = sub((-4, 4), (-20, -6), (LED_Z - 4, LED_Z + 4))
 hole = np.sqrt(x ** 2 + (z - LED_Z) ** 2) - 1.6
 shell[sl] = np.maximum(shell[sl], -hole + 0 * y)
-# 背面ボタンの穴（Fuggler の「BUTT-on」）
 sl, x, y, z = sub((-6, 6), (6, 20), (BTN_Z - 6, BTN_Z + 6))
 hole = np.sqrt(x ** 2 + (z - BTN_Z) ** 2) - 4.2
 shell[sl] = np.maximum(shell[sl], -hole + 0 * y)
@@ -128,62 +137,92 @@ S_up = np.maximum(shell, SEAM - Z)   # 上あご
 S_lo = np.maximum(shell, Z - SEAM)   # 下あご
 del shell
 
-# ---------------------------------------------------------------- 歯
-TOOTH_T = 1.6                  # 歯の厚みの半分
-TOOTH_Y = (-18.6, -15.4)       # 歯の前後位置。壁の手前に浮かせ、根もとだけ壁に刺す
-ROOT_Y = (-16.8, -12.6)
-UP_END, LO_END = SEAM + 5.0, SEAM - 5.0   # 歯が顎に繋がる側の端
+# ---------------------------------------------------------------- 口のふち（縫い目っぽい盛り上がり）
+RIDGE = new_field()
+sl, x, y, z = sub((-MOUTH_A - 6, MOUTH_A + 6), (-20, -10), (SEAM - MOUTH_B - 6, SEAM + MOUTH_B + 6))
+d_edge = ellipse_d(x, z, 1.10)
+put(RIDGE, sl, np.sqrt(d_edge ** 2 + (y - (FRONT_Y + 0.1)) ** 2) - 0.95)
+# 継ぎ目をまたいで上下がくっつかないよう、継ぎ目の近くは切る
+RIDGE_UP = np.maximum(RIDGE, (SEAM + 1.2) - Z)
+RIDGE_LO = np.maximum(RIDGE, Z - (SEAM - 1.2))
+del RIDGE
 
-# x, 幅, 上の歯の先端(継ぎ目からの相対z), 下の歯の先端, 傾き(度)
-# 先端 +0.4 / -0.4 の組は「食いしばり」。長い歯・欠けた歯でガタガタに。
-COLUMNS = [
-    (-21.5, 5.2, +0.4, -0.4, -4),
-    (-14.5, 5.8, -5.0, None, 3),     # 上の出っ歯
-    (-7.5, 5.0, +0.4, -0.4, 2),
-    (0.0, 5.6, None, +4.5, -3),      # 上が欠けて、下が1本せり出す
-    (7.0, 5.4, +0.4, None, 5),       # 下が欠けてる
-    (14.0, 5.0, +0.4, -0.4, 4),
-    (21.0, 4.8, -3.5, None, -5),
-]
-
+# ---------------------------------------------------------------- 歯（口の中の床に生える。ガタガタ）
+TOOTH_Y = (-15.3, -11.9)   # 前後。床(-12.65)に0.75mm刺さる
 T_up, T_lo = new_field(), new_field()
 
 
-def tooth(field, x0, w, z_tip, z_end, tilt, root_z):
-    zc = (z_tip + z_end) / 2
-    hh = abs(z_end - z_tip) / 2
-    sl, x, y, z = sub((x0 - 9, x0 + 9), (-21, -10), (min(z_tip, z_end) - 4, max(z_tip, z_end) + 4))
+def mouth_half_h(x_edge):
+    return MOUTH_B * np.sqrt(max(1 - (x_edge / MOUTH_A) ** 2, 0.0))
+
+
+def tooth(field, x0, w, z_tip, z_far, tilt):
+    zc, hh = (z_tip + z_far) / 2, abs(z_far - z_tip) / 2
+    sl, x, y, z = sub((x0 - 8, x0 + 8), (-20, -10), (min(z_tip, z_far) - 4, max(z_tip, z_far) + 4))
     a = np.deg2rad(tilt)
     lx = np.cos(a) * (x - x0) - np.sin(a) * (z - zc)
     lz = np.sin(a) * (x - x0) + np.cos(a) * (z - zc)
-    body = sd_roundbox(lx, y, lz, (0, sum(TOOTH_Y) / 2, 0), (w / 2, TOOTH_T, hh), 1.1)
-    # 根もと（顎の壁に刺さる部分）
-    rc = (root_z[0] + root_z[1]) / 2
-    root = sd_roundbox(x - x0, y, z, (0, sum(ROOT_Y) / 2, rc),
-                       (w / 2 - 0.7, (ROOT_Y[1] - ROOT_Y[0]) / 2, (root_z[1] - root_z[0]) / 2), 0.8)
-    put(field, sl, np.minimum(body, root))
+    put(field, sl, sd_roundbox(lx, y, lz, (0, sum(TOOTH_Y) / 2, 0), (w / 2, (TOOTH_Y[1] - TOOTH_Y[0]) / 2, hh), 1.1))
 
 
-for x0, w, up, lo, tilt in COLUMNS:
-    if up is not None:
-        tooth(T_up, x0, w, SEAM + up, UP_END, tilt, (SEAM + 1.0, UP_END))
-    if lo is not None:
-        tooth(T_lo, x0, w, SEAM + lo, LO_END, tilt, (LO_END, SEAM - 1.0))
+# (x, 幅, 継ぎ目からの先端距離, 傾き°)  上は4本、下は5本。大きさも向きもバラバラ。
+UP_TEETH = [(-9.9, 5.4, 1.3, 5), (-3.3, 5.5, 1.9, -4), (3.3, 5.0, 1.2, 3), (9.9, 5.4, 2.2, -7)]
+LO_TEETH = [(-12.0, 4.2, 1.6, -5), (-6.0, 4.6, 1.2, 4), (0.0, 4.3, 2.4, -3), (6.0, 4.5, 1.4, 6), (12.0, 4.0, 2.0, -4)]
+for x0, w, tip, tilt in UP_TEETH:
+    far = SEAM + 0.88 * mouth_half_h(abs(x0) + w / 2)
+    tooth(T_up, x0, w, SEAM + tip, far, tilt)
+for x0, w, tip, tilt in LO_TEETH:
+    far = SEAM - 0.88 * mouth_half_h(abs(x0) + w / 2)
+    tooth(T_lo, x0, w, SEAM - tip, far, tilt)
 
-# ---------------------------------------------------------------- 目（大きさも向きもちぐはぐ）
-EYES = [  # 中心, 半径, 黒目の向き
-    ((-11.5, -11.6, SEAM + 11.6), 5.8, (0.30, -0.92, 0.25)),
-    ((11.0, -11.8, SEAM + 11.2), 4.5, (-0.42, -0.88, -0.22)),
+# ---------------------------------------------------------------- 目（離れ目・大きな黒目・ハイライト付き）
+EYES = [  # 中心, 半径, 黒目の半径, 黒目の向き
+    ((-11.5, -12.0, SEAM + 12.2), 5.4, 3.2, (0.38, -0.90, -0.18)),
+    ((11.0, -12.0, SEAM + 11.8), 5.0, 3.0, (0.30, -0.92, -0.22)),
 ]
 E_white, E_pupil = new_field(), new_field()
-for c, r, d in EYES:
+for c, r, pr, d in EYES:
     d = np.array(d) / np.linalg.norm(d)
     sl, x, y, z = sub((c[0] - r - 2, c[0] + r + 2), (c[1] - r - 2, c[1] + r + 2), (c[2] - r - 2, c[2] + r + 2))
     put(E_white, sl, np.sqrt((x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2) - r)
-    pc = np.array(c) + d * (r - 1.2)
-    pr = 0.5 * r if r > 5 else 0.55 * r
-    pr = max(pr, 2.4)
+    pc = np.array(c) + d * (r - 1.4)
     put(E_pupil, sl, np.sqrt((x - pc[0]) ** 2 + (y - pc[1]) ** 2 + (z - pc[2]) ** 2) - pr)
+    hl = pc + d * (pr * 0.72) + np.array([-1.0, 0.0, 1.2])     # きらっとハイライト
+    put(E_white, sl, np.sqrt((x - hl[0]) ** 2 + (y - hl[1]) ** 2 + (z - hl[2]) ** 2) - 0.95)
+
+# ---------------------------------------------------------------- 頭のツンツン毛
+HAIR = new_field()
+rng = np.random.default_rng(7)
+TOP_Z = OUT_H[2] - 1.6      # 毛の根もと（壁の中に埋める）
+
+
+def spike(bx, by, ang, lean, length, r0, r1, bend):
+    a, l = np.deg2rad(ang), np.deg2rad(lean)
+    dirv = np.array([np.sin(a) * np.cos(l), np.sin(l), np.cos(a) * np.cos(l)])
+    sx = 1.0 if ang >= 0 else -1.0
+    pts, rad = [], []
+    for tt in np.linspace(0, 1, 6):
+        p = np.array([bx, by, TOP_Z]) + dirv * length * tt + np.array([sx * bend * length * tt ** 2, 0, -0.8 * bend * length * tt ** 2])
+        pts.append(p)
+        rad.append(r0 + (r1 - r0) * tt)
+    pts = np.array(pts)
+    lo, hi = pts.min(0) - 3, pts.max(0) + 3
+    sl, x, y, z = sub((lo[0], hi[0]), (lo[1], hi[1]), (lo[2], hi[2]))
+    best = None
+    for i in range(len(pts) - 1):
+        a_, b_ = pts[i], pts[i + 1]
+        ab = b_ - a_
+        t_ = np.clip(((x - a_[0]) * ab[0] + (y - a_[1]) * ab[1] + (z - a_[2]) * ab[2]) / (ab @ ab), 0, 1)
+        dist = np.sqrt((x - a_[0] - t_ * ab[0]) ** 2 + (y - a_[1] - t_ * ab[1]) ** 2 + (z - a_[2] - t_ * ab[2]) ** 2)
+        dist = dist - (rad[i] + (rad[i + 1] - rad[i]) * t_)
+        best = dist if best is None else np.minimum(best, dist)
+    put(HAIR, sl, best)
+
+
+for xi in np.linspace(-9, 9, 11):
+    ang = xi / 9 * 42 + rng.uniform(-6, 6)
+    spike(xi, rng.uniform(-2.5, 2.5), ang, rng.uniform(-10, 10),
+          (8.5 + rng.uniform(0, 4.0)) * (1 - 0.25 * abs(xi) / 9), 1.5, 0.45, rng.uniform(0.18, 0.4))
 
 # ---------------------------------------------------------------- 背面ボタン周りの縁（ボタン風）
 RING = new_field()
@@ -193,19 +232,29 @@ put(RING, sl, np.sqrt((rho - 6.0) ** 2 + (y - (BACK_Y - 0.2)) ** 2) - 1.3)
 
 # ---------------------------------------------------------------- 合成してメッシュ化
 BLEND = 0.9
-up_feats = np.minimum(np.minimum(T_up, E_white), E_pupil)
-lo_feats = np.minimum(T_lo, RING)
+up_feats = np.minimum.reduce([T_up, E_white, E_pupil, HAIR, RIDGE_UP])
+lo_feats = np.minimum.reduce([T_lo, RING, RIDGE_LO])
 fused = np.minimum(smin(S_up, up_feats, BLEND), smin(S_lo, lo_feats, BLEND))
-# 目の球などがケースの空洞に食い込まないよう、最後に空洞でくり抜く
+# 目などがケースの空洞に食い込まないよう、最後に空洞でくり抜く
 fused = np.maximum(fused, -cavity)
 E_white = np.maximum(E_white, -cavity)
 E_pupil = np.maximum(E_pupil, -cavity)
+HAIR = np.maximum(HAIR, -cavity)
+
+# 赤い口の中の"はめ込み"（多色プリント用。へこみを埋める薄板。継ぎ目は切る）
+MOUTH = new_field()
+sl, x, y, z = sub((-MOUTH_A - 3, MOUTH_A + 3), (-20, -10), (SEAM - MOUTH_B - 3, SEAM + MOUTH_B + 3))
+inlay = np.maximum(ellipse_d(x, z), np.maximum((FRONT_Y + 0.4) - y, y - (FLOOR_Y + 0.05)))
+put(MOUTH, sl, np.maximum(inlay, GAP - np.abs(z - SEAM)))
 
 
 def to_mesh(field, name):
     v, f, _, _ = measure.marching_cubes(field, 0.0, spacing=(RES, RES, RES))
     v = v + np.array([xs[0], ys[0], zs[0]])
     m = trimesh.Trimesh(v, f, process=True)
+    # グリッド由来の数面だけの微小な破片を捨てる
+    keep = [c for c in m.split(only_watertight=False) if len(c.faces) >= 50]
+    m = trimesh.util.concatenate(keep) if len(keep) > 1 else keep[0]
     m.fix_normals()
     print(f"  {name:12s} faces={len(m.faces):>8,}  watertight={m.is_watertight}  vol={m.volume/1000:.1f} cm3")
     return m
@@ -213,8 +262,7 @@ def to_mesh(field, name):
 
 print("meshing...")
 mesh_all = to_mesh(fused, "fused")
-comps = mesh_all.split(only_watertight=False)
-comps = sorted(comps, key=lambda m: -len(m.faces))
+comps = sorted(mesh_all.split(only_watertight=False), key=lambda m: -len(m.faces))
 print(f"  components: {[len(c.faces) for c in comps]}")
 assert len(comps) == 2, "上あごと下あごが分離していない／余計な破片がある"
 upper = max(comps, key=lambda m: m.centroid[2])
@@ -224,12 +272,15 @@ lower.export(OUT / "fuggler_case_lower_body.stl")
 
 # 色分けパーツ（多色プリント / Blender 用）
 parts = {
-    "body_upper": (S_up, "body"), "body_lower": (S_lo, "body"),
+    "body_upper": (np.minimum(S_up, RIDGE_UP), "body"), "body_lower": (np.minimum(S_lo, RIDGE_LO), "body"),
+    "hair": (HAIR, "hair"), "mouth_inlay": (MOUTH, "mouth"),
     "teeth": (np.minimum(T_up, T_lo), "teeth"), "eyes": (E_white, "eyes"),
     "pupils": (E_pupil, "pupils"), "button_ring": (RING, "ring"),
 }
 scene = trimesh.Scene()
 (OUT / "parts").mkdir(exist_ok=True)
+for old in (OUT / "parts").glob("*.stl"):
+    old.unlink()
 for name, (fld, ck) in parts.items():
     m = to_mesh(fld, name)
     m.export(OUT / "parts" / f"{name}.stl")
@@ -242,9 +293,9 @@ print("verify...")
 case_sdf = sd_roundbox(X, Y, Z, (0, 0, 0), (HX, HY, HZ), CASE_R)
 overlap = int(np.count_nonzero((fused < 0) & (case_sdf < 0)))
 print(f"  ケース本体とカバーの干渉ボクセル数: {overlap}  (0 なら食い込みなし)")
+assert overlap == 0
 bb = trimesh.util.concatenate([upper, lower]).bounds
 print(f"  全体サイズ: {np.round(bb[1]-bb[0], 1)} mm (x,y,z)")
-print(f"  上あご {np.round(upper.bounds[1]-upper.bounds[0],1)}  下あご {np.round(lower.bounds[1]-lower.bounds[0],1)}")
 for n, m in (("upper", upper), ("lower", lower)):
     assert m.is_watertight, f"{n} is not watertight"
 print("done ->", OUT)
