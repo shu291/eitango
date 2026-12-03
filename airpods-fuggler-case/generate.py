@@ -35,8 +35,13 @@ OUT.mkdir(exist_ok=True)
 
 # ---------------------------------------------------------------- ケースと隙間
 CASE_W, CASE_H, CASE_D = 62.2, 47.2, 21.8   # 公式寸法（参考。空洞そのものは下の実測断面を使う）
-EXTRA = 0.10      # 実測した空洞にさらに足す隙間（全周）。きつければ 0.2、ゆるければ 0.0
-HZ = CASE_H / 2 + EXTRA   # 空洞の天井（上下の閉じた端の内側）の z。USB-C 端が -HZ、フタの天面側が +HZ
+# 3MF の空洞は公式寸法より幅 +0.47 / 奥行き +0.07 大きく、そのまま使うとカパカパだった。
+# 断面の形（ドームの丸み）は 3MF のまま、全体を「公式寸法 + 隙間」に合うよう縮尺する。
+FIT_CLEAR = (0.05, 0.03, 0.05)   # 隙間（幅・奥行き・高さ それぞれ片側 mm）。TPU ならこのくらいで吸い付く。ゆるければ増やす
+MEAS_W, MEAS_D = 62.67, 21.87    # 3MF の空洞の最大寸法（実測）
+KX = (CASE_W + 2 * FIT_CLEAR[0]) / MEAS_W
+KY = (CASE_D + 2 * FIT_CLEAR[1]) / MEAS_D
+HZ = CASE_H / 2 + FIT_CLEAR[2]   # 空洞の天井（上下の閉じた端の内側）の z。USB-C 端が -HZ、フタの天面側が +HZ
 GAP = 0.6         # 継ぎ目の隙間の半分（前面側。上下を別パーツに分けるぶん）
 
 # 実測（3MF の下側ボディ。端の内側の天井からの距離 d で測った値を、USB-C 端が -HZ になるよう z に直す）
@@ -190,7 +195,7 @@ FY = np.arange(-13, 13 + PX / 2, PX)
 
 def slice_sdf(poly):
     """断面の輪郭 → 格子 (xs, ys) 上の符号付き距離（内側が負）。細かいラスターで距離変換してから格子へ写す。"""
-    pts = np.array(poly)
+    pts = np.array(poly) * [KX, KY]
     m = np.zeros((len(FX), len(FY)), bool)
     rr, cc = draw_polygon((pts[:, 0] - FX[0]) / PX, (pts[:, 1] - FY[0]) / PX, m.shape)
     m[rr, cc] = True
@@ -225,7 +230,7 @@ for k, zk in enumerate(zs):
         e = HZ - zk
         w = float(np.clip((e - 11.5) / 2.5, 0, 1)); w = w * w * (3 - 2 * w)
         c2 = at(ST_T, e) * (1 - w) + at(ST_B, e) * w if w < 1 else at(ST_B, e)
-    cavity[:, :, k] = c2 - EXTRA                                  # 実測の空洞を全周 EXTRA だけ広げる
+    cavity[:, :, k] = c2
 cavity = np.maximum(cavity, np.maximum(-HZ - Z, Z - HZ))          # 上下の天井（平ら）
 shell = np.maximum(outer, -cavity)
 
@@ -308,7 +313,7 @@ if not (upper.is_watertight and lower.is_watertight):
 def expect(st, dist):
     ds = [p_["d"] for p_ in PROFILE[st]]
     dims = [(np.ptp(np.array(p_["poly"])[:, 0]), np.ptp(np.array(p_["poly"])[:, 1])) for p_ in PROFILE[st]]
-    return (np.interp(dist, ds, [d_[0] for d_ in dims]) + 2 * EXTRA, np.interp(dist, ds, [d_[1] for d_ in dims]) + 2 * EXTRA)
+    return (np.interp(dist, ds, [d_[0] for d_ in dims]) * KX, np.interp(dist, ds, [d_[1] for d_ in dims]) * KY)
 
 
 def cav_dims(mesh, zc):
