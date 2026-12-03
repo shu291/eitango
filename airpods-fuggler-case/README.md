@@ -1,32 +1,30 @@
-# AirPods Pro 3 ケースカバー（Fuggler オマージュ）
+# AirPods Pro 3 ケースカバー（Fuggler レリーフ版）
 
-参考画像（クリーム色の毛玉・赤い口にガタガタの歯・離れた大きな目・ツンツン毛）に合わせたデザイン。
-ケース実寸（Apple 公式）: 47.2 × 62.2 × 21.8 mm。
-フタが開くので「上あご（フタ側）」と「下あご（本体側）」の 2 パーツ。継ぎ目が口の真ん中を通る。
+`assets/relief_cutout_22x28mm.stl`（Photo Relief Maker の Fuggler 切り抜き 21.75 × 28.35 × 6.95mm）を
+**原寸のまま**ケース前面の主役にしたカバー。
+
+- レリーフの「口」の高さをフタの継ぎ目に合わせてあり、継ぎ目の隙間がレリーフの口を貫通する。フタを開けるとレリーフの口が開く。
+- カバー本体はレリーフを見せるため、なめらかな面。
+- ケース実寸（Apple 公式）: 47.2 × 62.2 × 21.8 mm。フタが開くので「上あご（フタ側）」と「下あご（本体側）」の 2 パーツ。
+- レリーフの毛の先端まで前面の平らな面に収めるため、フタ側を 3.5mm 高くしている（`TOP_EXTRA`）。
 
 | ファイル | 内容 |
 |---|---|
-| `out/fuggler_case_upper_lid.stl` | 上あご。目・黒目・毛・上の歯・口のふち込みで一体 |
-| `out/fuggler_case_lower_body.stl` | 下あご。下の歯・背面ボタン縁込みで一体。底に充電口の穴 |
-| `out/fuggler_case_preview.glb` | 色付きプレビュー（Blender 等で開く） |
-| `out/parts/*.stl` | 多色プリント用に色ごと分割（body / hair / mouth_inlay / teeth / eyes / pupils / button_ring） |
-| `assets/relief_cutout_22x28mm.stl` | 取り込んだ Fuggler のレリーフ原本（21.75×28.35×6.95mm）。`generate.py` が読み込む |
-| `generate.py` | 生成スクリプト。`python3 generate.py 0.3`（引数は解像度 mm） |
-
-## レリーフ（下あご前面のバッジ）
-`assets/relief_cutout_22x28mm.stl`（Photo Relief Maker の切り抜き）を、下あごの前面（LED 窓の下）に **55% に縮小して**付けている（約 12.0 × 15.6 mm、盛り上がり約 3.8mm）。
-元の 28mm は継ぎ目・口・LED 窓とぶつかって前面に収まらないため。`generate.py` の `RELIEF_SCALE` / `RELIEF_ZSCALE` / `RELIEF_CENTER` で変更できる。
-⚠️ 元の細い線（0.1〜0.3mm）はこの大きさだと FDM（ノズル 0.4mm）では潰れる。顔の輪郭・毛・目・口の大まかな形は出る。細部を出すなら光造形（レジン）か、`out/parts/relief_badge.stl` を別パーツにして塗装する。
-
-口の中は 1.5mm のへこみ。`mouth_inlay` はそのへこみを埋める赤い薄板（多色プリント or 塗装用）。
-単色で刷る場合はへこみのまま使える。
+| `out/fuggler_case_upper_lid.stl` | 上あご（フタ側）。レリーフの上半分（毛・目）込み |
+| `out/fuggler_case_lower_body.stl` | 下あご（本体側）。レリーフの下半分（歯・あご）込み。底に充電口、前面に LED 窓、背面にボタン穴 |
+| `out/fuggler_case_preview.glb` | プレビュー（Blender 等で開く） |
+| `out/parts/*.stl` | body_upper / body_lower / relief に分割（多色プリント・塗装用） |
+| `assets/relief_cutout_22x28mm.stl` | レリーフ原本 |
+| `generate.py` | 生成スクリプト。`python3 generate.py 0.25`（引数は解像度 mm。細部を出すなら 0.2） |
 
 ## 調整が必要な推定値（`generate.py` 冒頭）
 実物で測れていない値。1 回試し刷りして合わせる前提。
 - `CLEAR`（ケースとの隙間 0.25）… きつければ 0.35、ゆるければ 0.15
-- `CASE_R`（ケースの角丸 9mm）／ `SEAM`（フタの継ぎ目の高さ）／ `LED_Z` / `BTN_Z`（穴の位置）… 推定
+- `CASE_R`（ケースの角丸）／ `SEAM`（フタの継ぎ目の高さ）／ `LED_Z` / `BTN_Z`（穴の位置）… 推定
+  - `SEAM` を変えると口の位置もずれるので、`RELIEF_MOUTH_V` と一緒に合わせる。
 - ストラップ穴・スピーカー穴は未対応
+- `RELIEF_SCALE` / `RELIEF_ZSCALE` / `RELIEF_W0` でレリーフの大きさと盛り上がりを変えられる。
 
 ## 印刷
 TPU 95A 推奨（はめ込みに弾性が要る）。PLA/PETG だと `CLEAR` を大きめに。サポートあり。
-頭の毛は細い（先端約 0.9mm）ので折れやすい。気になる場合は `generate.py` の毛の本数・太さを調整。
+レリーフの細い線（0.1〜0.3mm）はノズル 0.4mm では潰れる。顔の輪郭・毛・目・口・歯の形は出る。細部まで出すなら光造形か、`out/parts/relief.stl` を別パーツにして塗装する。
