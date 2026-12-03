@@ -48,11 +48,14 @@ OUT_Y = HY + CLEAR + 3.0    # 外形の半奥行
 HEAD_R = 24.0               # 正面から見た角の丸め（大きいほど丸い頭）
 EDGE_R = 5.0                # 前後の面の縁の丸め
 
-# ---------------------------------------------------------------- 顔（レリーフから取り出した細部を浅く刻む）
+# ---------------------------------------------------------------- 顔（レリーフの高さをそのまま前面に写す）
 RELIEF_STL = HERE / "assets" / "relief_cutout_22x28mm.stl"
-FACE_SX, FACE_SZ = 2.9, 2.1   # 顔の拡大率（横長に引き伸ばす）
-FACE_AMP = 1.3                # 刻みの深さ・高さの倍率（元の凹凸 ±0.9mm → 約 ±0.7mm）
-V_MOUTH, U_FACE = 9.0, 11.4   # レリーフ内の口の中心（下端・左端からの mm）。口を継ぎ目に合わせる
+FACE_SX = 2.9                   # 横の拡大率
+FACE_SZ_UP, FACE_SZ_DN = 2.1, 2.8   # 縦の拡大率（口より上 / 下）。口の中心を継ぎ目に合わせたまま、あごを前面いっぱいに伸ばす
+FACE_SY = 1.2                   # 高さ（前への盛り上がり）の倍率。元のレリーフ（ドーム3〜5mm＋歯・目 最大6.95mm）の高さに掛ける
+FACE_HREF = 2.0                 # 元の高さ(mm)のうち、ここを前面の平らな面とする（これより高い所が前に出る）
+EXT_FADE = 8.0                  # レリーフの外側へ延ばすとき、元の輪郭から何mmで平らに戻すか（レリーフ上の mm）
+V_MOUTH, U_FACE = 9.0, 11.4     # レリーフ内の口の中心（下端・左端からの mm）。口を継ぎ目に合わせる
 # 毛（頭の上端より上のシルエットを拡大して頭の上に立てる）
 HAIR_CUT = 20.6               # この高さ(mm, レリーフ下端から)より上が毛
 HAIR_SX, HAIR_SZ = 3.0, 2.3
@@ -65,7 +68,7 @@ COL = dict(body=(236, 222, 178))
 def axis(lo, hi):
     return np.arange(lo, hi + RES / 2, RES, dtype=np.float32)
 
-xs, ys, zs = axis(-42, 42), axis(-23, 21), axis(-34, 52)
+xs, ys, zs = axis(-42, 42), axis(-27, 21), axis(-34, 52)
 SHAPE = (len(xs), len(ys), len(zs))
 X, Y, Z = xs[:, None, None], ys[None, :, None], zs[None, None, :]
 print(f"grid {SHAPE}  ({np.prod(SHAPE)/1e6:.1f}M voxels, res {RES} mm)")
@@ -92,51 +95,66 @@ def smin(a, b, k):
     return b * (1 - h) + a * h - k * h * (1 - h)
 
 
-# ---------------------------------------------------------------- レリーフの読み込み（顔の細部・毛のシルエット）
+# ---------------------------------------------------------------- レリーフの読み込み（顔の高さマップ・毛のシルエット）
 PITCH = 0.15
 _m = trimesh.load(RELIEF_STL)
 _vg = _m.voxelized(PITCH).fill()
 _occ = _vg.matrix
 _has = _occ.any(axis=2)
 _top = _occ.shape[2] - 1 - np.argmax(_occ[:, :, ::-1], axis=2)
-_h = np.where(_has, (_top + 0.5) * PITCH, 0.0)
-_mf = _has.astype(float)
-_sig = 1.6 / PITCH
-_base = ndimage.gaussian_filter(_h * _mf, _sig) / np.maximum(ndimage.gaussian_filter(_mf, _sig), 1e-6)
-DETAIL = (_h - _base) * _mf                                   # 土台のゆるいドームを引いた「細部」
-DETAIL *= np.clip((ndimage.distance_transform_edt(_has) * PITCH - 0.5) / 1.0, 0, 1)   # 輪郭ぎわは0に
+_h = np.where(_has, (_top + 0.5) * PITCH, 0.0)          # 各位置の高さ（mm）
 _vrel = (np.arange(_has.shape[1]) + 0.5) * PITCH
-_face_rows = (_vrel < HAIR_CUT - 0.2)[None, :]                # 毛の部分は顔の刻みに使わない
-DETAIL *= _face_rows
-DETAIL = ndimage.gaussian_filter(DETAIL, 0.9)                 # 元データのピクセルの階段をならす
+
+# 毛のシルエット
 _hair = _has & (_vrel >= HAIR_CUT)[None, :]
 HAIR_SDF = (ndimage.distance_transform_edt(~_hair) - ndimage.distance_transform_edt(_hair)) * PITCH
-HAIR_SDF = ndimage.gaussian_filter(HAIR_SDF, 1.4)           # 毛の輪郭を滑らかに
+HAIR_SDF = ndimage.gaussian_filter(HAIR_SDF, 2.2)           # 毛の輪郭を滑らかに
 _hu = np.where(_hair.any(axis=1))[0]
 U_HAIR = ((_hu.min() + _hu.max() + 1) / 2) * PITCH            # 毛の左右の中心（レリーフ左端から）
-print(f"relief: face detail range {DETAIL.min():.2f}..{DETAIL.max():.2f} mm, hair width {(_hu.max()-_hu.min()+1)*PITCH:.1f} mm")
+
+# 顔の高さマップ：頭の部分（毛を除く）の実際の高さ。前面全体を覆えるよう、輪郭の外側へ延長する
+_head = _has & (_vrel < HAIR_CUT - 0.2)[None, :]
+_P = int(round(22.0 / PITCH))                                 # 外側に足す余白
+_hp = np.pad(np.where(_head, _h, 0.0), _P)
+_mp = np.pad(_head, _P)
+_hs = ndimage.gaussian_filter(_hp * _mp, 0.9) / np.maximum(ndimage.gaussian_filter(_mp.astype(float), 0.9), 1e-6)  # 元のピクセルの階段をならす
+_dist, (_iu, _iv) = ndimage.distance_transform_edt(~_mp, return_indices=True)
+_ext = FACE_HREF + (_hs[_iu, _iv] - FACE_HREF) * np.clip(1 - _dist * PITCH / EXT_FADE, 0, 1)
+_ext = ndimage.gaussian_filter(_ext, 1.5 / PITCH)
+HEIGHT = np.where(_mp, _hs, _ext)
+_dd = np.where(_mp, ndimage.distance_transform_edt(_mp), _dist) * PITCH          # 輪郭からの距離(mm)
+_w = np.clip(1 - _dd / 1.5, 0, 1)                                              # 輪郭ぎわだけ強めにぼかす（歯・目などの細部は残す）
+HEIGHT = (1 - _w) * HEIGHT + _w * ndimage.gaussian_filter(HEIGHT, 1.3 / PITCH)
+print(f"relief: face height {_h[_head].min():.2f}..{_h[_head].max():.2f} mm (平面基準 {FACE_HREF}), hair width {(_hu.max()-_hu.min()+1)*PITCH:.1f} mm")
 
 
-def samp(arr, u_rel, v_rel):
-    return map_coordinates(arr, [u_rel / PITCH - 0.5, v_rel / PITCH - 0.5], order=1, mode="constant", cval=0.0)
+def samp(arr, u_rel, v_rel, pad=0):
+    return map_coordinates(arr, [u_rel / PITCH - 0.5 + pad, v_rel / PITCH - 0.5 + pad], order=1, mode="nearest")
 
 
-# ---------------------------------------------------------------- 外形：丸い頭（正面の輪郭が主役）
-q2x = np.abs(X) - (OUT_X - HEAD_R)
-q2z = np.abs(Z) - (OUT_Z - HEAD_R)
-d2 = np.sqrt(np.maximum(q2x, 0) ** 2 + np.maximum(q2z, 0) ** 2) + np.minimum(np.maximum(q2x, q2z), 0) - HEAD_R
+# ---------------------------------------------------------------- 外形：丸い頭（正面の輪郭が主役。背面は平ら）
+def head_d2(x, z):
+    q2x = np.abs(x) - (OUT_X - HEAD_R)
+    q2z = np.abs(z) - (OUT_Z - HEAD_R)
+    return np.sqrt(np.maximum(q2x, 0) ** 2 + np.maximum(q2z, 0) ** 2) + np.minimum(np.maximum(q2x, q2z), 0) - HEAD_R
+
+
+d2 = head_d2(X, Z)
 w1 = d2 + EDGE_R
 w2 = np.abs(Y) - (OUT_Y - EDGE_R)
 outer = np.sqrt(np.maximum(w1, 0) ** 2 + np.maximum(w2, 0) ** 2) + np.minimum(np.maximum(w1, w2), 0) - EDGE_R
-del q2x, q2z, d2, w1, w2
+del d2, w1, w2
 
-# 顔を浅く刻む（前面）。口の中心 = (x=0, z=SEAM)
-sl, x, y, z = sub((-OUT_X, OUT_X), (-OUT_Y - 2, -OUT_Y + 6), (-OUT_Z, OUT_Z))
-x, y, z = np.broadcast_arrays(x, y, z)
-face = samp(DETAIL, U_FACE + x / FACE_SX, V_MOUTH + (z - SEAM) / FACE_SZ)
-face *= np.clip((OUT_X - EDGE_R - 1.0 - np.abs(x)) / 2.0, 0, 1)     # 縁の丸み部分には刻まない
-outer[sl] += (FACE_AMP * face).astype(np.float32)     # 正の細部＝前に出る（面が内側→前へ）
-del face
+# 前面にレリーフの高さをそのまま写す。口の中心 = (x=0, z=SEAM)。凸（ドーム・目・歯）は前へ出る
+sl, x, y, z = sub((-OUT_X, OUT_X), (-OUT_Y - 12, -OUT_Y + 6), (-OUT_Z, OUT_Z))
+xx, zz = x[:, 0, 0][:, None], z[0, 0, :][None, :]
+vv = V_MOUTH + np.where(zz >= SEAM, (zz - SEAM) / FACE_SZ_UP, (zz - SEAM) / FACE_SZ_DN)
+hh = samp(HEIGHT, U_FACE + xx / FACE_SX + 0 * zz, vv + 0 * xx, pad=_P)
+disp = (hh - FACE_HREF) * FACE_SY                                     # 正 = 前へ出る
+disp *= np.clip((-head_d2(xx, zz) - 0.5) / 5.5, 0, 1)                # 輪郭ぎわ(側面)は元のまま。ドームは縁へなだらかにつなぐ
+outer[sl] -= disp[:, None, :].astype(np.float32)                      # SDF は内側が負。前へ出す＝値を下げる
+print(f"face: 前面からの盛り上がり {disp.max():.1f} mm / へこみ {disp.min():.1f} mm")
+del disp, hh, vv
 
 # 頭の上のツンツン毛
 hair_w = HAIR_SX * (_hu.max() - _hu.min() + 1) * PITCH / 2
