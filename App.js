@@ -397,6 +397,32 @@ export default function App() {
   const [rEnd, setREnd] = useState(30);
   const [rST, setRST] = useState('1');
   const [rET, setRET] = useState('30');
+  // よく使う範囲。{ s, e, n(使った回数), last(最後に使った日), pin(固定) } の配列。端末に覚えさせる
+  const [rangeHist, setRangeHist] = useState([]);
+  const rangeLoaded = useRef(false);
+  useEffect(() => {
+    Storage.getItem('@eitango_ranges')
+      .then((v) => {
+        if (!v) return;
+        const a = JSON.parse(v);
+        if (Array.isArray(a)) {
+          setRangeHist(
+            a
+              .filter((r) => r && Number.isInteger(r.s) && Number.isInteger(r.e) && r.s >= 1 && r.e >= r.s)
+              .map((r) => ({ s: r.s, e: r.e, n: r.n > 0 ? r.n : 1, last: String(r.last || ''), pin: !!r.pin }))
+          );
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        rangeLoaded.current = true;
+      });
+  }, []);
+  useEffect(() => {
+    // 読み込みが終わる前に空配列で上書きしない
+    if (!rangeLoaded.current) return;
+    Storage.setItem('@eitango_ranges', JSON.stringify(rangeHist)).catch(() => {});
+  }, [rangeHist]);
   // 出題数の既定は「全」（9999 は全件を意味する番兵。実際は対象単語数で頭打ちになる）
   const [numQ, setNumQ] = useState(9999);
   // ダブルタップモード（フラッシュカードのみ）。
@@ -969,9 +995,44 @@ export default function App() {
     return shuffleArr(sel);
   };
 
-  const getPool = () => {
-    const s = clamp(rStart, 1, words.length);
-    const e = clamp(rEnd, s, words.length);
+  // 範囲を使った記録を残す。固定したものは消さない。全範囲（既定）は記録しない
+  const recordRange = (s, e) => {
+    if (s <= 1 && e >= words.length) return;
+    const td = getToday();
+    setRangeHist((cur) => {
+      const i = cur.findIndex((r) => r.s === s && r.e === e);
+      let next =
+        i >= 0
+          ? cur.map((r, j) => (j === i ? { ...r, n: r.n + 1, last: td } : r))
+          : [...cur, { s, e, n: 1, last: td, pin: false }];
+      if (next.length > 30) {
+        const drop = next
+          .filter((r) => !r.pin)
+          .sort((a, b) => rangeScore(a, td) - rangeScore(b, td))[0];
+        if (drop) next = next.filter((r) => r !== drop);
+      }
+      return next;
+    });
+  };
+  const togglePinRange = (s, e) =>
+    setRangeHist((cur) => cur.map((r) => (r.s === s && r.e === e ? { ...r, pin: !r.pin } : r)));
+  const removeRange = (s, e) => setRangeHist((cur) => cur.filter((r) => !(r.s === s && r.e === e)));
+  // 固定 → 回数が多く最近使ったもの の順
+  const rangeScore = (r, td) => {
+    const d = r.last ? Math.max(0, (new Date(td) - new Date(r.last)) / 86400000) : 30;
+    return r.n / (1 + (Number.isFinite(d) ? d : 30) / 7);
+  };
+  const rangeChips = useMemo(() => {
+    const td = getToday();
+    const list = rangeHist.filter((r) => r.s <= words.length);
+    const pinned = list.filter((r) => r.pin).sort((a, b) => rangeScore(b, td) - rangeScore(a, td));
+    const rest = list.filter((r) => !r.pin).sort((a, b) => rangeScore(b, td) - rangeScore(a, td)).slice(0, 6);
+    return [...pinned, ...rest];
+  }, [rangeHist, words.length]);
+
+  const getPool = (rng) => {
+    const s = clamp(rng ? rng.s : rStart, 1, words.length);
+    const e = clamp(rng ? rng.e : rEnd, s, words.length);
     let pool = words.slice(s - 1, e);
     // 例文クイズは例文のある語だけ。無い語は出しようがないので範囲全体へのフォールバックもしない
     if (cfgMode === 'cloze') pool = pool.filter(clozeOk);
@@ -1006,8 +1067,19 @@ export default function App() {
     setScr('config');
   };
 
-  const startFromConfig = () => {
-    const pool = getPool();
+  const startFromConfig = (arg) => {
+    // 「よく使う範囲」から呼ぶときは範囲を直接渡す（state の更新を待たずに始めるため）。
+    // ボタンの onPress から呼ばれたときはイベントが来るので、s が数のときだけ範囲として扱う
+    const rng = arg && typeof arg.s === 'number' ? arg : null;
+    if (rng) {
+      const s = clamp(rng.s, 1, words.length);
+      const e = clamp(rng.e, s, words.length);
+      setRStart(s);
+      setREnd(e);
+      setRST(String(s));
+      setRET(String(e));
+    }
+    const pool = getPool(rng);
     // 復習モードは「今日ぶんを終わらせる」のが目的なので、残り1語でも始められる。
     // フラッシュカードも他の語と比べる必要がない（選択肢を作らない）ので1語で成立する。
     // ホームの「苦手克服モードで学習」は苦手が1語でも出るボタンなので、
@@ -1033,6 +1105,8 @@ export default function App() {
       setToast('マッチングには4語以上必要です');
       return;
     }
+    // 始められると決まったので、使った範囲を記録する
+    recordRange(clamp(rng ? rng.s : rStart, 1, words.length), clamp(rng ? rng.e : rEnd, clamp(rng ? rng.s : rStart, 1, words.length), words.length));
     const n = cfgMode === 'matching' ? Math.min(6, pool.length) : Math.min(numQ, pool.length);
     let sel;
     if (cfgMode === 'flashcard' && wordSel !== 'due') {
@@ -2850,6 +2924,52 @@ export default function App() {
                 toggleCfgLevel
               )}
             </View>
+
+            {/* ── よく使う範囲 ── 固定したもの → よく使う／最近使ったもの。タップですぐ始まる */}
+            {rangeChips.length > 0 && (
+              <View>
+                <SectionTitle right={<Text className="text-xs text-ink-soft">タップで開始・ピンで固定</Text>}>
+                  よく使う範囲
+                </SectionTitle>
+                <View className="flex-row flex-wrap" style={{ gap: SP[2] }}>
+                  {rangeChips.map((r) => (
+                    <View
+                      key={`${r.s}-${r.e}`}
+                      className="flex-row items-center border rounded"
+                      style={{
+                        borderColor: r.pin ? C.primary : C.border,
+                        backgroundColor: C.surface,
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <TouchableOpacity
+                        onPress={() => startFromConfig({ s: r.s, e: r.e })}
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${r.s}から${r.e}をすぐ始める`}
+                        style={{ minHeight: 44, paddingLeft: SP[3], paddingRight: SP[2], justifyContent: 'center' }}
+                      >
+                        <Text style={[NUM_BOLD, { color: C.text, fontSize: 14 }]}>
+                          {r.s}〜{r.e}
+                        </Text>
+                        <Text className="text-xs text-ink-soft">{r.n}回</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => togglePinRange(r.s, r.e)}
+                        onLongPress={() => !r.pin && removeRange(r.s, r.e)}
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                        accessibilityLabel={r.pin ? `${r.s}から${r.e}の固定をはずす` : `${r.s}から${r.e}を固定する`}
+                        accessibilityHint={r.pin ? undefined : '長押しで履歴から消す'}
+                        style={{ minHeight: 44, minWidth: 40, alignItems: 'center', justifyContent: 'center' }}
+                      >
+                        <Icon name={r.pin ? 'pin' : 'pin-outline'} size={18} color={r.pin ? C.primary : C.muted} />
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
 
             {/* ── 出題範囲 ── */}
             <View>
