@@ -1,4 +1,5 @@
 import './global.css';
+import appJson from './app.json';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   View,
@@ -2186,6 +2187,10 @@ export default function App() {
               </View>
             )}
           </Sheet>
+          {/* バージョン。app.json の version をそのまま出す（上げるのは app.json だけ） */}
+          <Text className="text-xs text-ink-soft text-center" style={[NUM, { marginTop: SP[4], marginBottom: SP[2] }]}>
+            v{appJson.expo.version}
+          </Text>
         </View>
       </ScrollView>
     );
