@@ -4962,7 +4962,13 @@ export default function App() {
       return C.text;
     };
     return (
-      <ScrollView>
+      // キーボードで範囲の入力欄が隠れないよう、出たぶん自動で余白を足す（iOS）。
+      // 入力中にチップや「全部」を押しても、1回目でキーボードを閉じるだけにならないようにする
+      <ScrollView
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
         {/* 画面の顔。紫のベタ帯はやめ、紙に見出しを置いて罫線で締める */}
         <PageTitle
           title="統計"
@@ -5052,7 +5058,9 @@ export default function App() {
                 <TextInput
                   keyboardType="number-pad"
                   value={stS}
-                  onChangeText={setStS}
+                  onChangeText={(t) => setStS(t.replace(/[^0-9]/g, '').slice(0, 5))}
+                  maxLength={5}
+                  returnKeyType="done"
                   placeholder="1"
                   className="flex-1 bg-sheet border border-rule rounded px-3 py-3 text-base text-center"
                   style={[{ minWidth: 0 }, NUM_BOLD, { color: C.text, minHeight: 44 }]}
@@ -5061,7 +5069,9 @@ export default function App() {
                 <TextInput
                   keyboardType="number-pad"
                   value={stE}
-                  onChangeText={setStE}
+                  onChangeText={(t) => setStE(t.replace(/[^0-9]/g, '').slice(0, 5))}
+                  maxLength={5}
+                  returnKeyType="done"
                   placeholder={String(words.length)}
                   className="flex-1 bg-sheet border border-rule rounded px-3 py-3 text-base text-center"
                   style={[{ minWidth: 0 }, NUM_BOLD, { color: C.text, minHeight: 44 }]}
