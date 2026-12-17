@@ -712,6 +712,28 @@ export default function App() {
     }
     return { learned, practicing };
   }, [lvCount]);
+  // 統計の「範囲別の習得率」。範囲は設定画面とは別に持つ（統計で見ただけで出題範囲を変えない）。
+  // 空欄は端までとして扱う。習得＝定着以上（rollup の「覚えた」と同じ LEARNED_MIN）
+  const [stS, setStS] = useState('');
+  const [stE, setStE] = useState('');
+  const rangeStat = useMemo(() => {
+    const n = words.length;
+    const a = parseInt(stS, 10);
+    const b = parseInt(stE, 10);
+    const s = clamp(Number.isNaN(a) ? 1 : a, 1, Math.max(1, n));
+    const e = clamp(Number.isNaN(b) ? n : b, s, Math.max(1, n));
+    let learned = 0;
+    let practicing = 0;
+    let fresh = 0;
+    for (let i = s - 1; i < e && i < n; i++) {
+      const w = words[i];
+      if (isNew(w)) fresh++;
+      else if ((w.progress || 0) >= LEARNED_MIN) learned++;
+      else practicing++;
+    }
+    const total = learned + practicing + fresh;
+    return { s, e, learned, practicing, fresh, total, pct: total > 0 ? Math.round((learned / total) * 100) : 0 };
+  }, [words, stS, stE]);
   const todayN = useMemo(() => {
     const t = getToday();
     return words.filter((w) => w.reviewedDates && w.reviewedDates.includes(t)).length;
@@ -4985,6 +5007,97 @@ export default function App() {
                   </Text>
                 </View>
               </View>
+            </Sheet>
+
+            {/* 範囲別の習得率。番号の範囲を入れる（空欄は端まで）か、よく使う範囲を押すと切り替わる */}
+            <Sheet className="p-4">
+              <SectionTitle>範囲別の習得率</SectionTitle>
+              {rangeChips.length > 0 && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: SP[2] }}>
+                  <View className="flex-row" style={{ gap: SP[2] }}>
+                    {rangeChips.map((r) => {
+                      const on = rangeStat.s === r.s && rangeStat.e === r.e;
+                      return (
+                        <TouchableOpacity
+                          key={`${r.s}-${r.e}`}
+                          onPress={() => {
+                            setStS(String(r.s));
+                            setStE(String(r.e));
+                          }}
+                          activeOpacity={0.75}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: on }}
+                          className="border rounded px-3 justify-center"
+                          style={{
+                            minHeight: 36,
+                            borderColor: on ? C.primary : C.border,
+                            backgroundColor: on ? C.primary : C.surface,
+                          }}
+                        >
+                          <Text style={[NUM_BOLD, { fontSize: 13, color: on ? C.onPrimary : C.text }]}>
+                            {r.s}〜{r.e}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              )}
+              <View className="flex-row items-center" style={{ gap: SP[2] }}>
+                <TextInput
+                  keyboardType="number-pad"
+                  value={stS}
+                  onChangeText={setStS}
+                  placeholder="1"
+                  className="flex-1 bg-sheet border border-rule rounded px-3 py-3 text-base text-center"
+                  style={[{ minWidth: 0 }, NUM_BOLD, { color: C.text, minHeight: 44 }]}
+                />
+                <Text className="text-sm text-ink-soft">〜</Text>
+                <TextInput
+                  keyboardType="number-pad"
+                  value={stE}
+                  onChangeText={setStE}
+                  placeholder={String(words.length)}
+                  className="flex-1 bg-sheet border border-rule rounded px-3 py-3 text-base text-center"
+                  style={[{ minWidth: 0 }, NUM_BOLD, { color: C.text, minHeight: 44 }]}
+                />
+                {(stS !== '' || stE !== '') && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setStS('');
+                      setStE('');
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="全範囲にもどす"
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Text className="text-xs font-bold text-navy">全部</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              <View className="flex-row items-baseline" style={{ gap: SP[1], marginTop: SP[3] }}>
+                <Text className="text-3xl text-ink" style={NUM_BOLD}>
+                  {rangeStat.pct}
+                </Text>
+                <Text className="text-xs text-ink-soft">
+                  % 習得（{rangeStat.learned}／{rangeStat.total}語・No.{rangeStat.s}〜{rangeStat.e}）
+                </Text>
+              </View>
+              <View
+                style={{
+                  height: 8,
+                  borderRadius: 4,
+                  backgroundColor: C.border,
+                  overflow: 'hidden',
+                  marginTop: SP[2],
+                  flexDirection: 'row',
+                }}
+              >
+                <View style={{ width: `${rangeStat.pct}%`, backgroundColor: C.primary }} />
+              </View>
+              <Text className="text-xs text-ink-soft" style={{ marginTop: SP[2] }}>
+                練習中 <Text style={NUM}>{rangeStat.practicing}</Text>語 ・ 未学習 <Text style={NUM}>{rangeStat.fresh}</Text>語
+              </Text>
             </Sheet>
 
             {/* 学習時間。計測できるのはフラッシュカードとリールだけなので、その旨を明記する */}
