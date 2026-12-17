@@ -713,28 +713,35 @@ export default function App() {
     }
     return { learned, practicing };
   }, [lvCount]);
-  // 統計の「範囲別の習得率」。範囲は設定画面とは別に持つ（統計で見ただけで出題範囲を変えない）。
-  // 空欄は端までとして扱う。習得＝定着以上（rollup の「覚えた」と同じ LEARNED_MIN）
+  // 統計の「レベル分布」を 全体／範囲別 で切り替える。範囲は設定画面とは別に持つ（統計で見ただけで出題範囲を変えない）。
+  // 範囲は、番号を打ったもの（stS / stE。空欄は端まで）→ チップで選んだもの（stChip）→ 全部 の順に採る。
+  // チップを押しても入力欄には数字を書かない（stChip だけを持つ）。習得＝定着以上（LEARNED_MIN）
+  const [stMode, setStMode] = useState('all');
   const [stS, setStS] = useState('');
   const [stE, setStE] = useState('');
+  const [stChip, setStChip] = useState(null);
   const rangeStat = useMemo(() => {
     const n = words.length;
     const a = parseInt(stS, 10);
     const b = parseInt(stE, 10);
-    const s = clamp(Number.isNaN(a) ? 1 : a, 1, Math.max(1, n));
-    const e = clamp(Number.isNaN(b) ? n : b, s, Math.max(1, n));
+    const typed = !Number.isNaN(a) || !Number.isNaN(b);
+    const base = typed ? { s: a, e: b } : stChip || { s: NaN, e: NaN };
+    const s = clamp(Number.isNaN(base.s) ? 1 : base.s, 1, Math.max(1, n));
+    const e = clamp(Number.isNaN(base.e) ? n : base.e, s, Math.max(1, n));
+    const lv = { new: 0 };
+    for (const l of LEVELS) lv[l.k] = 0;
     let learned = 0;
-    let practicing = 0;
-    let fresh = 0;
     for (let i = s - 1; i < e && i < n; i++) {
       const w = words[i];
-      if (isNew(w)) fresh++;
-      else if ((w.progress || 0) >= LEARNED_MIN) learned++;
-      else practicing++;
+      if (isNew(w)) lv.new++;
+      else {
+        lv[getLevel(w.progress || 0).k]++;
+        if ((w.progress || 0) >= LEARNED_MIN) learned++;
+      }
     }
-    const total = learned + practicing + fresh;
-    return { s, e, learned, practicing, fresh, total, pct: total > 0 ? Math.round((learned / total) * 100) : 0 };
-  }, [words, stS, stE]);
+    const total = Math.max(0, Math.min(e, n) - s + 1);
+    return { s, e, lv, learned, total, pct: total > 0 ? Math.round((learned / total) * 100) : 0 };
+  }, [words, stS, stE, stChip]);
   const todayN = useMemo(() => {
     const t = getToday();
     return words.filter((w) => w.reviewedDates && w.reviewedDates.includes(t)).length;
@@ -4943,16 +4950,20 @@ export default function App() {
     // 今日の増減。`upIsBad` は「増えるとまずい行」（要復習・未学習・苦手）。
     // 色は 良い方向＝苔（C.success）／悪い方向＝朱（C.accent）。中間の段階は上下どちらとも
     // 言えない（要復習から上がってきたのか、定着から落ちてきたのか分からない）ので色を付けない。
+    // 範囲別のときは、その範囲だけ数えた語数を使う。今日の増減は全体でしか数えていないので出さない
+    const rangeOn = stMode === 'range';
+    const cnt = rangeOn ? rangeStat.lv : lvCount;
+    const distTotal = rangeOn ? rangeStat.total : words.length;
     const lvDist = [
       ...[...LEVELS].reverse().map((lv) => ({
         name: bandLabel(lv),
-        count: lvCount[lv.k],
+        count: cnt[lv.k],
         barColor: lv.barColor,
         delta: lvDelta.counts[lv.k],
         upIsBad: lv.k === 'lv_review',
         upIsGood: lv.min >= LEARNED_MIN,
       })),
-      { name: '未学習(未着手)', count: lvCount.new, barColor: C.lv0, delta: lvDelta.counts.new, upIsBad: true, upIsGood: false },
+      { name: '未学習(未着手)', count: cnt.new, barColor: C.lv0, delta: lvDelta.counts.new, upIsBad: true, upIsGood: false },
     ];
     const fmtDelta = (d) => (d > 0 ? `+${d}` : d < 0 ? `-${-d}` : '±0');
     const deltaColor = (d, upIsBad, upIsGood) => {
@@ -5018,101 +5029,6 @@ export default function App() {
                   </Text>
                 </View>
               </View>
-            </Sheet>
-
-            {/* 範囲別の習得率。番号の範囲を入れる（空欄は端まで）か、よく使う範囲を押すと切り替わる */}
-            <Sheet className="p-4">
-              <SectionTitle>範囲別の習得率</SectionTitle>
-              {rangeChips.length > 0 && (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: SP[2] }}>
-                  <View className="flex-row" style={{ gap: SP[2] }}>
-                    {rangeChips.map((r) => {
-                      const on = rangeStat.s === r.s && rangeStat.e === r.e;
-                      return (
-                        <TouchableOpacity
-                          key={`${r.s}-${r.e}`}
-                          onPress={() => {
-                            setStS(String(r.s));
-                            setStE(String(r.e));
-                          }}
-                          activeOpacity={0.75}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: on }}
-                          className="border rounded px-3 justify-center"
-                          style={{
-                            minHeight: 36,
-                            borderColor: on ? C.primary : C.border,
-                            backgroundColor: on ? C.primary : C.surface,
-                          }}
-                        >
-                          <Text style={[NUM_BOLD, { fontSize: 13, color: on ? C.onPrimary : C.text }]}>
-                            {r.s}〜{r.e}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </ScrollView>
-              )}
-              <View className="flex-row items-center" style={{ gap: SP[2] }}>
-                <TextInput
-                  keyboardType="number-pad"
-                  value={stS}
-                  onChangeText={(t) => setStS(t.replace(/[^0-9]/g, '').slice(0, 5))}
-                  maxLength={5}
-                  returnKeyType="done"
-                  placeholder="1"
-                  className="flex-1 bg-sheet border border-rule rounded px-3 py-3 text-base text-center"
-                  style={[{ minWidth: 0 }, NUM_BOLD, { color: C.text, minHeight: 44 }]}
-                />
-                <Text className="text-sm text-ink-soft">〜</Text>
-                <TextInput
-                  keyboardType="number-pad"
-                  value={stE}
-                  onChangeText={(t) => setStE(t.replace(/[^0-9]/g, '').slice(0, 5))}
-                  maxLength={5}
-                  returnKeyType="done"
-                  placeholder={String(words.length)}
-                  className="flex-1 bg-sheet border border-rule rounded px-3 py-3 text-base text-center"
-                  style={[{ minWidth: 0 }, NUM_BOLD, { color: C.text, minHeight: 44 }]}
-                />
-                {(stS !== '' || stE !== '') && (
-                  <TouchableOpacity
-                    onPress={() => {
-                      setStS('');
-                      setStE('');
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="全範囲にもどす"
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <Text className="text-xs font-bold text-navy">全部</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-              <View className="flex-row items-baseline" style={{ gap: SP[1], marginTop: SP[3] }}>
-                <Text className="text-3xl text-ink" style={NUM_BOLD}>
-                  {rangeStat.pct}
-                </Text>
-                <Text className="text-xs text-ink-soft">
-                  % 習得（{rangeStat.learned}／{rangeStat.total}語・No.{rangeStat.s}〜{rangeStat.e}）
-                </Text>
-              </View>
-              <View
-                style={{
-                  height: 8,
-                  borderRadius: 4,
-                  backgroundColor: C.border,
-                  overflow: 'hidden',
-                  marginTop: SP[2],
-                  flexDirection: 'row',
-                }}
-              >
-                <View style={{ width: `${rangeStat.pct}%`, backgroundColor: C.primary }} />
-              </View>
-              <Text className="text-xs text-ink-soft" style={{ marginTop: SP[2] }}>
-                練習中 <Text style={NUM}>{rangeStat.practicing}</Text>語 ・ 未学習 <Text style={NUM}>{rangeStat.fresh}</Text>語
-              </Text>
             </Sheet>
 
             {/* 学習時間。計測できるのはフラッシュカードとリールだけなので、その旨を明記する */}
@@ -5443,9 +5359,129 @@ export default function App() {
               >
                 レベル分布
               </SectionTitle>
+              {/* 全体／範囲別。範囲別は、番号を打つか「よく使う範囲」を押して範囲を決める */}
+              <View
+                className="flex-row bg-sheet border border-rule rounded"
+                style={{ overflow: 'hidden', marginBottom: SP[3] }}
+              >
+                {[
+                  { k: 'all', l: '全体' },
+                  { k: 'range', l: '範囲別' },
+                ].map((m, i) => {
+                  const on = stMode === m.k;
+                  return (
+                    <TouchableOpacity
+                      key={m.k}
+                      onPress={() => setStMode(m.k)}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: on }}
+                      className="flex-1 items-center justify-center"
+                      style={{
+                        minHeight: 36,
+                        backgroundColor: on ? C.primary : 'transparent',
+                        borderLeftWidth: i === 0 ? 0 : 1,
+                        borderLeftColor: C.border,
+                      }}
+                    >
+                      <Text className="text-xs font-bold" style={{ color: on ? C.onPrimary : C.muted }}>
+                        {m.l}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              {rangeOn && (
+                <View style={{ marginBottom: SP[3] }}>
+                  {rangeChips.length > 0 && (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginBottom: SP[2] }}>
+                      <View className="flex-row" style={{ gap: SP[2] }}>
+                        {rangeChips.map((r) => {
+                          const on = stS === '' && stE === '' && stChip && stChip.s === r.s && stChip.e === r.e;
+                          return (
+                            <TouchableOpacity
+                              key={`${r.s}-${r.e}`}
+                              onPress={() => {
+                                // 入力欄には数字を書かない。打った数字があれば消して、チップの範囲に切り替える
+                                setStS('');
+                                setStE('');
+                                setStChip({ s: r.s, e: r.e });
+                              }}
+                              activeOpacity={0.75}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: !!on }}
+                              className="border rounded px-3 justify-center"
+                              style={{
+                                minHeight: 36,
+                                borderColor: on ? C.primary : C.border,
+                                backgroundColor: on ? C.primary : C.surface,
+                              }}
+                            >
+                              <Text style={[NUM_BOLD, { fontSize: 13, color: on ? C.onPrimary : C.text }]}>
+                                {r.s}〜{r.e}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </ScrollView>
+                  )}
+                  <View className="flex-row items-center" style={{ gap: SP[2] }}>
+                    <TextInput
+                      keyboardType="number-pad"
+                      value={stS}
+                      onChangeText={(t) => {
+                        setStS(t.replace(/[^0-9]/g, '').slice(0, 5));
+                        setStChip(null);
+                      }}
+                      maxLength={5}
+                      returnKeyType="done"
+                      placeholder="1"
+                      className="flex-1 bg-sheet border border-rule rounded px-3 py-3 text-base text-center"
+                      style={[{ minWidth: 0 }, NUM_BOLD, { color: C.text, minHeight: 44 }]}
+                    />
+                    <Text className="text-sm text-ink-soft">〜</Text>
+                    <TextInput
+                      keyboardType="number-pad"
+                      value={stE}
+                      onChangeText={(t) => {
+                        setStE(t.replace(/[^0-9]/g, '').slice(0, 5));
+                        setStChip(null);
+                      }}
+                      maxLength={5}
+                      returnKeyType="done"
+                      placeholder={String(words.length)}
+                      className="flex-1 bg-sheet border border-rule rounded px-3 py-3 text-base text-center"
+                      style={[{ minWidth: 0 }, NUM_BOLD, { color: C.text, minHeight: 44 }]}
+                    />
+                    {(stS !== '' || stE !== '' || stChip) && (
+                      <TouchableOpacity
+                        onPress={() => {
+                          setStS('');
+                          setStE('');
+                          setStChip(null);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel="全範囲にもどす"
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Text className="text-xs font-bold text-navy">全部</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                  <View className="flex-row items-baseline" style={{ gap: SP[1], marginTop: SP[3] }}>
+                    <Text className="text-3xl text-ink" style={NUM_BOLD}>
+                      {rangeStat.pct}
+                    </Text>
+                    <Text className="text-xs text-ink-soft">
+                      % 習得（{rangeStat.learned}／{rangeStat.total}語・No.{rangeStat.s}〜{rangeStat.e}）
+                    </Text>
+                  </View>
+                </View>
+              )}
               <View style={{ gap: SP[2] }}>
                 {lvDist.map((lv, i) => {
-                  const pct = words.length ? (lv.count / words.length) * 100 : 0;
+                  const pct = distTotal ? (lv.count / distTotal) * 100 : 0;
                   return (
                     <View key={i} className="flex-row items-center" style={{ gap: SP[2] }}>
                       <Text className="text-xs text-ink-soft text-right" style={{ width: 112, lineHeight: 19 }}>
@@ -5461,7 +5497,7 @@ export default function App() {
                         {lv.count}
                       </Text>
                       {/* 今日の増減。段階が動いた語だけ数えるので、答えても動かなければ ±0 */}
-                      {lvDelta.answered > 0 && (
+                      {lvDelta.answered > 0 && !rangeOn && (
                         <Text
                           className="text-xs text-right"
                           style={[NUM_BOLD, { width: 30, color: deltaColor(lv.delta, lv.upIsBad, lv.upIsGood) }]}
